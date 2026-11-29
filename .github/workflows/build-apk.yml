@@ -1,0 +1,59 @@
+name: Build NIGHTSHIFT APK
+
+# Builds NIGHTSHIFT.apk on every push and publishes it as a GitHub Release.
+# Source: the newest project zip uploaded to the repository root, otherwise the
+# project folder itself. All build logic lives in ci/build.sh inside the project.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: nightshift-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # Keeps the debug signing key between builds, so a newer APK installs over an older one.
+      - uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: ~/.android/debug.keystore
+          key: nightshift-debug-keystore-v1
+
+      - name: Build NIGHTSHIFT.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP=$(for f in *.zip; do if [ -f "$f" ]; then echo "$(git log -1 --format=%ct -- "$f") $f"; fi; done | sort -n | tail -1 | cut -d' ' -f2-)
+          if [ -n "$ZIP" ]; then
+            echo "Building from $ZIP"
+            unzip -oq "$ZIP" -d _src
+            SETTINGS=$(find _src -maxdepth 3 -name settings.gradle.kts | head -1)
+          else
+            SETTINGS=$(find . -maxdepth 3 -name settings.gradle.kts | head -1)
+          fi
+          if [ -z "$SETTINGS" ]; then echo "::error::Upload NIGHTSHIFT-android-project.zip to this repository first."; exit 1; fi
+          bash "$(dirname "$SETTINGS")/ci/build.sh"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        continue-on-error: true
+        with:
+          name: nightshift-build
+          path: |
+            **/dist/*.apk
+            **/dist/*.txt
+            **/dist/*.md
+            **/dist/*.log
